@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lantern Vale — an original open-world adventure</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#10251d;font-family:Georgia,'Times New Roman',serif;color:#fff8e6}
+#wrap{position:relative;width:100vw;height:100vh}canvas{display:block;width:100%;height:100%}
+.panel{position:absolute;background:rgba(16,32,25,.88);border:2px solid #d9b96a;border-radius:14px;box-shadow:0 8px 30px #0009;padding:12px 14px}
+#hud{left:14px;top:14px;min-width:255px}#hud h1{font-size:25px;margin:0;color:#ffe49a;letter-spacing:.5px}#hud .sub{font-size:13px;opacity:.9}
+.bar{height:13px;background:#263b31;border:1px solid #d9b96a;border-radius:8px;overflow:hidden;margin:5px 0}.bar i{display:block;height:100%}
+#hp i{background:linear-gradient(90deg,#e6534f,#ff9a72)}#st i{background:linear-gradient(90deg,#62c370,#c6e86b)}
+#quest{right:14px;top:14px;width:315px}#quest b{color:#ffe49a;font-size:18px}#quest p{margin:6px 0;line-height:1.35}
+#map{right:14px;bottom:14px;padding:8px}#map canvas{width:220px;height:165px;border-radius:8px}
+#dialog{left:50%;bottom:22px;transform:translateX(-50%);width:min(720px,92vw);display:none}#dialog b{color:#ffe49a;font-size:20px}#dialog p{font-size:18px;line-height:1.45;margin:7px 0}
+#toast{left:50%;top:18px;transform:translateX(-50%);display:none;font-size:18px;color:#ffe49a}
+#start{left:50%;top:50%;transform:translate(-50%,-50%);width:min(700px,94vw);text-align:center;padding:28px}#start h1{font-size:52px;margin:0;color:#ffe49a;text-shadow:0 3px #6b4517}#start p{font-size:18px;line-height:1.5}
+button{font:inherit;font-weight:bold;background:#d9a441;color:#2b1b08;border:2px solid #ffe49a;border-radius:10px;padding:10px 18px;margin:5px;cursor:pointer}button:hover{background:#ffc95e}
+#help{left:14px;bottom:14px;font-size:13px;line-height:1.45;max-width:330px}.key{background:#fff2c9;color:#263b31;border-radius:4px;padding:1px 6px;font-weight:bold}
+@media(max-width:800px){#help{display:none}#quest{width:240px}#hud{min-width:200px}#start h1{font-size:36px}}
+</style></head><body><div id="wrap">
+<canvas id="game"></canvas>
+<div class="panel" id="hud"><h1>🏮 Lantern Vale</h1><div class="sub" id="clock">Day 1 · Morning · Clear</div>
+<div>❤️ Health</div><div class="bar" id="hp"><i></i></div><div>⚡ Stamina</div><div class="bar" id="st"><i></i></div>
+<div id="inv">✦ Shards 0/12 &nbsp; 🌿 Herbs 0 &nbsp; 🪙 Coins 0 &nbsp; ⚔️ Slimes 0</div></div>
+<div class="panel" id="quest"><b>📜 Current Quest</b><p id="qtext"></p><div id="qprog"></div></div>
+<div class="panel" id="map"><canvas id="mini" width="440" height="330"></canvas><div style="text-align:center;font-size:12px">Vale Map · click world to set waypoint</div></div>
+<div class="panel" id="help"><span class="key">WASD / ←↑→↓</span> move · <span class="key">Shift</span> run<br><span class="key">E</span> talk / interact · <span class="key">Space / J</span> swing lantern<br><span class="key">F</span> mount horse at stable · <span class="key">M</span> sound<br><span class="key">P</span> pause · <span class="key">Ctrl+S</span> save · autosaves too</div>
+<div class="panel" id="dialog"><b id="dname"></b><p id="dtext"></p><div>Press <span class="key">E</span> to continue</div></div>
+<div class="panel" id="toast"></div>
+<div class="panel" id="start"><h1>Lantern Vale</h1><p><b>An original open-world adventure.</b><br>The Great Beacon has gone dark. Cross pine forests, a river, golden fields, desert ruins and snowy heights. Help the villagers, gather 12 Lantern Shards, drive back the marsh slimes, and light the beacon again.</p>
+<p>WASD move · E talk · Space attack · Shift run · F ride the horse</p>
+<button id="newBtn">▶ Start New Journey</button><button id="contBtn">↩ Continue Saved Journey</button>
+<p style="font-size:13px;opacity:.85">Offline single file · no downloads · keyboard &amp; mouse · progress saves in this browser</p></div>
+</div>
+<script>
+'use strict';
+const cv=document.getElementById('game'),ctx=cv.getContext('2d'),mini=document.getElementById('mini'),mctx=mini.getContext('2d');
+let W=0,H=0;function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight}addEventListener('resize',resize);resize();
+const WORLD={w:3400,h:2500},keys={},clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+let seed=1234567;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const trees=[],rocks=[],flowers=[],houses=[],shards=[],herbs=[],coins=[],slimes=[],npcs=[];
+const landmarks=[
+ {name:'Ember Village',x:620,y:1250,icon:'🏠'},{name:'Great Beacon',x:2920,y:420,icon:'🗼'},
+ {name:'Mirror Lake',x:1750,y:650,icon:'🌊'},{name:'Sun Ruins',x:2550,y:1900,icon:'🏛️'},
+ {name:'Snowcap Shrine',x:650,y:350,icon:'⛩️'},{name:'Old Mill',x:1450,y:1750,icon:'🌾'},
+ {name:'Marsh Hollow',x:2150,y:1250,icon:'🍄'},{name:'Stable',x:880,y:1450,icon:'🐴'}];
+function scatter(){trees.length=rocks.length=flowers.length=0;seed=987654;
+ for(let i=0;i<520;i++){let x=60+rnd()*(WORLD.w-120),y=60+rnd()*(WORLD.h-120);
+  if(Math.hypot(x-620,y-1250)<300||Math.abs(x-1650)<95||Math.hypot(x-1750,y-650)<330)continue;
+  trees.push({x,y,s:.75+rnd()*.8,c:rnd()});}
+ for(let i=0;i<150;i++)rocks.push({x:50+rnd()*(WORLD.w-100),y:50+rnd()*(WORLD.h-100),s:8+rnd()*24});
+ for(let i=0;i<700;i++)flowers.push({x:rnd()*WORLD.w,y:rnd()*WORLD.h,c:['#ffd166','#ff8fab','#cdb4db','#fff'][i%4]});}
+scatter();
+houses.push({x:500,y:1130,w:150,h:105,c:'#b56545',name:'Elder House'},{x:720,y:1130,w:140,h:100,c:'#7a8b5a',name:'Bakery'},
+ {x:500,y:1360,w:145,h:100,c:'#5d7fa3',name:'Fisher Cottage'},{x:730,y:1360,w:150,h:105,c:'#8a6844',name:'Smithy'},
+ {x:1180,y:1640,w:170,h:115,c:'#a67c52',name:'Old Mill'});
+const shardSpots=[[650,350],[900,700],[1250,450],[1750,380],[2150,650],[2920,650],[3050,1100],[2550,1550],[2550,1900],[2050,2150],[1450,2050],[950,1900],[420,2050],[420,800],[1250,1250],[2250,1000]];
+shardSpots.forEach((p,i)=>shards.push({x:p[0],y:p[1],id:i,taken:false}));
+[[1500,900],[1900,1050],[2200,1400],[1100,1600],[800,1750],[2400,800],[2850,1600],[600,600],[1600,2100],[3000,2200]].forEach((p,i)=>herbs.push({x:p[0],y:p[1],id:i,taken:false}));
+for(let i=0;i<45;i++)coins.push({x:250+((i*613)%2950),y:250+((i*389)%2050),id:i,taken:false});
+function makeSlimes(){slimes.length=0;for(let i=0;i<14;i++)slimes.push({x:1900+(i%5)*180,y:1050+Math.floor(i/5)*230,hp:3,homeX:1900+(i%5)*180,homeY:1050+Math.floor(i/5)*230,t:i,hit:0});}
+makeSlimes();
+npcs.push(
+ {name:'Elder Mira',role:'elder',x:620,y:1240,homeX:620,homeY:1240,c:'#8e5ea2',t:0},
+ {name:'Fisher Bram',role:'fisher',x:620,y:1490,homeX:620,homeY:1490,c:'#3d7ea6',t:2},
+ {name:'Smith Ada',role:'smith',x:810,y:1490,homeX:810,homeY:1490,c:'#b55242',t:4},
+ {name:'Baker Lio',role:'baker',x:790,y:1240,homeX:790,homeY:1240,c:'#d9a441',t:1},
+ {name:'Wanderer Sef',role:'wanderer',x:1750,y:1050,homeX:1750,homeY:1050,c:'#4f772d',t:3});
+let S;
+function fresh(){return{started:false,paused:false,won:false,time:0.32,day:1,px:620,py:1320,hp:100,st:100,shards:0,herbs:0,coins:0,kills:0,stage:0,face:1,swing:0,hurt:0,mounted:false,waypoint:null,sound:true,talk:null,talkIdx:0,taken:{},msg:''};}
+S=fresh();
+const quests=[
+ {t:'Speak with Elder Mira in Ember Village.',p:()=>'Follow the gold marker ◆'},
+ {t:'Gather Lantern Shards across the Vale.',p:()=>Math.min(S.shards,5)+' / 5 shards'},
+ {t:'Return to Elder Mira.',p:()=>'Ember Village, west side of the map'},
+ {t:'Fisher Bram needs Moon Herbs from wet places.',p:()=>Math.min(S.herbs,3)+' / 3 herbs — then talk to Bram'},
+ {t:'Smith Ada asks you to clear Marsh Hollow slimes.',p:()=>Math.min(S.kills,4)+' / 4 slimes — Space to swing'},
+ {t:'Collect all 12 Lantern Shards.',p:()=>S.shards+' / 12 shards'},
+ {t:'Climb to the Great Beacon in the north-east and press E.',p:()=>'Light the Vale again!'},
+ {t:'The Beacon burns bright. The Vale is safe — keep exploring!',p:()=>'Free roam · coins '+S.coins}];
+let audio=null;function beep(f=660,d=.12,type='sine',g=.05){if(!S.sound)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();let o=audio.createOscillator(),v=audio.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(g,audio.currentTime);v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(v).connect(audio.destination);o.start();o.stop(audio.currentTime+d)}catch(e){}}
+
+let musicTimer=null,musicStep=0;
+const MELODY=[523.25,587.33,659.25,783.99,659.25,587.33,523.25,440,523.25,659.25,783.99,880,783.99,659.25,587.33,523.25];
+const BASS=[130.81,196,146.83,196,130.81,196,110,164.81];
+function startMusic(){if(musicTimer)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)()}catch(e){return}
+ musicTimer=setInterval(()=>{if(!S.sound||!S.started||S.paused)return;
+  let f=MELODY[musicStep%MELODY.length];beep(f,.42,'triangle',.028);
+  if(musicStep%2===0)beep(BASS[(musicStep/2)%BASS.length],.8,'sine',.02);
+  musicStep++},460)}
+function toast(t){let e=document.getElementById('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2800)}
+function save(silent){try{let d={...S,talk:null};localStorage.setItem('lanternValeSave',JSON.stringify(d));if(!silent)toast('💾 Journey saved')}catch(e){}}
+function load(){try{let d=JSON.parse(localStorage.getItem('lanternValeSave'));if(!d)return false;S={...fresh(),...d,started:true,talk:null};
+ shards.forEach(o=>o.taken=!!S.taken['s'+o.id]);herbs.forEach(o=>o.taken=!!S.taken['h'+o.id]);coins.forEach(o=>o.taken=!!S.taken['c'+o.id]);return true}catch(e){return false}}
+function startGame(cont){if(cont&&load())toast('↩ Welcome back to Lantern Vale');else{S=fresh();S.started=true;shards.forEach(o=>o.taken=false);herbs.forEach(o=>o.taken=false);coins.forEach(o=>o.taken=false);makeSlimes();}
+ document.getElementById('start').style.display='none';startMusic();beep(523,.15);setTimeout(()=>beep(784,.2),130);updateHUD();}
+document.getElementById('newBtn').onclick=()=>startGame(false);
+document.getElementById('contBtn').onclick=()=>{if(!load()){toast('No saved journey yet — starting new');startGame(false)}else startGame(true)};
+function updateHUD(){document.querySelector('#hp i').style.width=clamp(S.hp,0,100)+'%';document.querySelector('#st i').style.width=clamp(S.st,0,100)+'%';
+ document.getElementById('inv').textContent=`✦ Shards ${S.shards}/12  🌿 Herbs ${S.herbs}  🪙 Coins ${S.coins}  ⚔️ Slimes ${S.kills}${S.mounted?'  🐴 Riding':''}`;
+ let q=quests[S.stage];document.getElementById('qtext').textContent=q.t;document.getElementById('qprog').textContent=q.p();
+ let h=Math.floor(S.time*24),phase=h<5?'Night':h<8?'Dawn':h<17?'Day':h<20?'Dusk':'Night';
+ document.getElementById('clock').textContent=`Day ${S.day} · ${String(h).padStart(2,'0')}:00 · ${phase}${S.paused?' · ⏸ Paused':''}`;}
+function target(){if(S.stage===0||S.stage===2)return npcs[0];if(S.stage===3)return npcs[1];if(S.stage===4)return npcs[2];
+ if(S.stage===6)return landmarks[1];if(S.stage===1||S.stage===5){let a=shards.filter(s=>!s.taken).sort((a,b)=>dist({x:S.px,y:S.py},a)-dist({x:S.px,y:S.py},b))[0];return a}
+ return S.waypoint;}
+function dialogue(n){let lines=[];
+ if(n.role==='elder'){if(S.stage===0)lines=['The Beacon went dark three nights ago, and the marsh things grow bold.','Take my lantern. Gather 5 Lantern Shards, then return to me. The map marker will guide you — but wander freely; the Vale rewards the curious.'];
+  else if(S.stage===2)lines=['You found them! Their light remembers the old road.','Bram the fisher needs Moon Herbs, and Ada the smith has trouble in the marsh. Help them, gather 12 shards in all, then light the Beacon.'];
+  else lines=['The Vale is wide: Snowcap Shrine north-west, Sun Ruins south-east, Mirror Lake at its heart.','Rest by returning to the village — your health slowly mends here.'];}
+ else if(n.role==='fisher'){if(S.stage===3&&S.herbs>=3)lines=['Three Moon Herbs! My sister will sleep without fever tonight.','Take these coins, and tell Ada the marsh slimes stole her iron cart.'];
+  else if(S.stage===3)lines=['Moon Herbs grow near wet ground — lake shores, the river, the marsh. I need 3.'];
+  else lines=['River runs south from Mirror Lake. Cross at the wooden bridge, unless you fancy wet boots.'];}
+ else if(n.role==='smith'){if(S.stage===4&&S.kills>=4)lines=['Four slimes down and my cart is free. You swing that lantern like a hammer!','Now finish the shard hunt — 12 in all — and climb to the Beacon.'];
+  else if(S.stage===4)lines=['Marsh Hollow, east past the river. Slimes bounce in packs. Space swings your lantern; keep moving.'];
+  else lines=['A horse waits at the stable south of the village. Press F beside it. Faster than boots, hungrier too.'];}
+ else if(n.role==='baker')lines=['Fresh plum buns! No charge for the Beacon-keeper.','Golden fields and the Old Mill lie south-east. Coins glint along old roads — pick them up.'];
+ else lines=['I walked from Sun Ruins to Snowcap and never took the same road twice. That is the secret of this Vale.','At night your lantern glows farther. Shards shine through the dark — follow the sparkle.'];
+ S.talk={name:n.name,lines,role:n.role};S.talkIdx=0;showDialog();}
+function showDialog(){let d=document.getElementById('dialog');if(!S.talk){d.style.display='none';return}
+ d.style.display='block';document.getElementById('dname').textContent=S.talk.name;document.getElementById('dtext').textContent=S.talk.lines[S.talkIdx];}
+function advanceDialog(){if(!S.talk)return;S.talkIdx++;beep(700,.06);
+ if(S.talkIdx<S.talk.lines.length){showDialog();return}
+ let role=S.talk.role;S.talk=null;showDialog();
+ if(role==='elder'&&S.stage===0)S.stage=1;
+ else if(role==='elder'&&S.stage===2)S.stage=3;
+ else if(role==='fisher'&&S.stage===3&&S.herbs>=3){S.herbs-=3;S.coins+=25;S.stage=4;toast('🪙 +25 coins · New quest: help Smith Ada')}
+ else if(role==='smith'&&S.stage===4&&S.kills>=4){S.coins+=30;S.stage=S.shards>=12?6:5;toast('🪙 +30 coins')}
+ updateHUD();save(true);}
+function interact(){if(S.talk){advanceDialog();return}
+ let p={x:S.px,y:S.py};
+ if(S.stage===6&&Math.hypot(S.px-2920,S.py-420)<110){S.won=true;S.stage=7;S.coins+=100;toast('🎉 THE BEACON IS LIT! +100 coins — you win! Free roam unlocked.');[523,659,784,1046].forEach((f,i)=>setTimeout(()=>beep(f,.35,'triangle',.08),i*170));updateHUD();save(true);return}
+ let n=npcs.find(n=>dist(p,n)<85);if(n){dialogue(n);return}
+ let l=landmarks.find(l=>dist(p,l)<90);if(l)toast(l.icon+' '+l.name);
+ else toast('Nothing here — follow the gold ◆ marker');}
+function attack(){if(S.swing>0)return;S.swing=.28;beep(220,.08,'square',.03);
+ slimes.forEach(s=>{if(s.hp>0&&Math.hypot(s.x-S.px,s.y-S.py)<105){s.hp--;s.hit=.25;s.x+=(s.x-S.px)*.25;s.y+=(s.y-S.py)*.25;
+  if(s.hp<=0){S.kills++;S.coins+=8;toast('⚔️ Slime dissolved! +8 coins ('+S.kills+' total)');beep(180,.25,'sawtooth',.05);
+   setTimeout(()=>{s.hp=3;s.x=s.homeX;s.y=s.homeY},12000);updateHUD();}}});}
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+ if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault();
+ if(!S.started)return;
+ if(e.key.toLowerCase()==='e')interact();
+ if(e.key===' '||e.key.toLowerCase()==='j')attack();
+ if(e.key.toLowerCase()==='p'){S.paused=!S.paused;updateHUD()}
+ if(e.key.toLowerCase()==='m'){S.sound=!S.sound;toast(S.sound?'🔊 Sound on':'🔇 Sound off')}
+ if(e.key.toLowerCase()==='f'){if(S.mounted){S.mounted=false;toast('🐴 Dismounted')}else if(Math.hypot(S.px-880,S.py-1450)<130){S.mounted=true;toast('🐴 Riding! Much faster crossing the Vale')}else toast('🐴 The horse waits at the Stable, south of the village');updateHUD()}
+ if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();save(false)}});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('click',e=>{if(!S.started)return;let cam=camera();S.waypoint={x:clamp(e.clientX+cam.x,0,WORLD.w),y:clamp(e.clientY+cam.y,0,WORLD.h)};toast('📍 Waypoint set — follow the blue marker on the map');beep(880,.07)});
+function camera(){return{x:clamp(S.px-W/2,0,Math.max(0,WORLD.w-W)),y:clamp(S.py-H/2,0,Math.max(0,WORLD.h-H))}}
+function blocked(x,y){if(x<35||y<35||x>WORLD.w-35||y>WORLD.h-35)return true;
+ if(houses.some(h=>x>h.x-18&&x<h.x+h.w+18&&y>h.y-10&&y<h.y+h.h+18))return true;
+ // river x~1650, bridge at y 1180-1320; lake ellipse
+ if(Math.abs(x-1650)<62&&!(y>1170&&y<1330))return true;
+ let dx=(x-1750)/330,dy=(y-650)/230;if(dx*dx+dy*dy<1)return true;
+ return false;}
+let last=performance.now(),saveTimer=0;
+function update(dt){if(!S.started||S.paused||S.talk)return;
+ S.time+=dt/240;if(S.time>=1){S.time-=1;S.day++}
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ let run=(keys.shift&&S.st>2&&!S.mounted),speed=S.mounted?430:run?285:185;
+ if(dx||dy){let m=Math.hypot(dx,dy);dx/=m;dy/=m;S.face=dx<0?-1:dx>0?1:S.face;
+  let nx=S.px+dx*speed*dt,ny=S.py+dy*speed*dt;
+  if(!blocked(nx,S.py))S.px=nx;if(!blocked(S.px,ny))S.py=ny;
+  if(run)S.st=Math.max(0,S.st-28*dt);else S.st=Math.min(100,S.st+10*dt);
+ }else S.st=Math.min(100,S.st+18*dt);
+ if(Math.hypot(S.px-620,S.py-1250)<320)S.hp=Math.min(100,S.hp+3*dt); // village rest
+ S.swing=Math.max(0,S.swing-dt);S.hurt=Math.max(0,S.hurt-dt);
+ npcs.forEach(n=>{n.t+=dt;n.x=n.homeX+Math.sin(n.t*.35)*55;n.y=n.homeY+Math.cos(n.t*.27)*35});
+ slimes.forEach(s=>{if(s.hp<=0)return;s.t+=dt;s.hit=Math.max(0,s.hit-dt);
+  let d=Math.hypot(S.px-s.x,S.py-s.y);
+  if(d<330&&d>42){s.x+=(S.px-s.x)/d*72*dt;s.y+=(S.py-s.y)/d*72*dt}
+  else{s.x=s.homeX+Math.sin(s.t*.6)*70;s.y=s.homeY+Math.cos(s.t*.5)*55}
+  if(d<46&&S.hurt<=0){S.hp-=9;S.hurt=.8;beep(140,.18,'sawtooth',.06);toast('💥 A slime bumped you! Health '+Math.ceil(S.hp));
+   if(S.hp<=0){S.hp=55;S.px=620;S.py=1320;S.mounted=false;toast('🌅 You wake in Ember Village, lantern still lit.');}}});
+ let p={x:S.px,y:S.py};
+ shards.forEach(o=>{if(!o.taken&&dist(p,o)<48){o.taken=true;S.taken['s'+o.id]=1;S.shards++;beep(1046,.25,'triangle',.07);toast('✦ Lantern Shard '+S.shards+' / 12');
+  if(S.stage===1&&S.shards>=5)S.stage=2;if(S.stage===5&&S.shards>=12)S.stage=6;updateHUD();save(true)}});
+ herbs.forEach(o=>{if(!o.taken&&dist(p,o)<44){o.taken=true;S.taken['h'+o.id]=1;S.herbs++;beep(740,.15);toast('🌿 Moon Herb gathered ('+S.herbs+')');updateHUD();save(true)}});
+ coins.forEach(o=>{if(!o.taken&&dist(p,o)<40){o.taken=true;S.taken['c'+o.id]=1;S.coins+=5;beep(1320,.08);updateHUD()}});
+ saveTimer+=dt;if(saveTimer>12){saveTimer=0;save(true);updateHUD()}}
+function person(x,y,c,face,label,icon){ctx.save();ctx.translate(x,y);
+ ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(0,22,17,6,0,0,7);ctx.fill();
+ ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(-13,-6,26,30,9);ctx.fill();
+ ctx.fillStyle='#f2c79b';ctx.beginPath();ctx.arc(0,-17,12,0,7);ctx.fill();
+ ctx.fillStyle='#4a3220';ctx.beginPath();ctx.arc(0,-22,12,Math.PI,0);ctx.fill();
+ ctx.fillStyle='#222';ctx.fillRect(face*4-2,-18,3,3);
+ if(icon){ctx.font='17px serif';ctx.textAlign='center';ctx.fillText(icon,18,-28)}
+ if(label){ctx.font='bold 13px Georgia';ctx.textAlign='center';ctx.fillStyle='rgba(0,0,0,.55)';let w=ctx.measureText(label).width+12;ctx.fillRect(-w/2,-52,w,19);ctx.fillStyle='#fff8e6';ctx.fillText(label,0,-38)}
+ ctx.restore();}
+function draw(){let cam=camera(),t=performance.now()/1000;
+ // ground biomes
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#7fae5a');g.addColorStop(1,'#4e7d46');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ const R=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x-cam.x,y-cam.y,w,h)};
+ const E=(x,y,rx,ry,c)=>{ctx.fillStyle=c;ctx.beginPath();ctx.ellipse(x-cam.x,y-cam.y,rx,ry,0,0,7);ctx.fill()};
+ E(650,350,520,360,'#dfe9e4');E(2600,1950,760,520,'#e3c07a');E(2200,1250,560,430,'#5f7d4f');E(1450,1850,650,430,'#c9b458');E(620,1250,430,360,'#8fbc67');
+ // roads / route
+ ctx.strokeStyle='#c9a86a';ctx.lineWidth=42;ctx.lineCap='round';ctx.beginPath();
+ [[620,1320],[1100,1250],[1650,1250],[2200,1150],[2600,800],[2920,460]].forEach((p,i)=>i?ctx.lineTo(p[0]-cam.x,p[1]-cam.y):ctx.moveTo(p[0]-cam.x,p[1]-cam.y));ctx.stroke();
+ ctx.beginPath();[[620,1250],[700,800],[650,380]].forEach((p,i)=>i?ctx.lineTo(p[0]-cam.x,p[1]-cam.y):ctx.moveTo(p[0]-cam.x,p[1]-cam.y));ctx.stroke();
+ ctx.beginPath();[[620,1400],[1200,1750],[1900,2000],[2550,1900]].forEach((p,i)=>i?ctx.lineTo(p[0]-cam.x,p[1]-cam.y):ctx.moveTo(p[0]-cam.x,p[1]-cam.y));ctx.stroke();
+ // river + lake + bridge
+ ctx.fillStyle='#4f9db8';ctx.fillRect(1588-cam.x,-cam.y,124,WORLD.h);E(1750,650,330,230,'#57a8c4');E(1750,650,270,180,'#79c2d6');
+ ctx.fillStyle='#8a6844';ctx.fillRect(1560-cam.x,1180-cam.y,180,140);ctx.strokeStyle='#5d4025';ctx.lineWidth=5;
+ for(let i=0;i<7;i++){ctx.beginPath();ctx.moveTo(1560-cam.x,1195+i*20-cam.y);ctx.lineTo(1740-cam.x,1195+i*20-cam.y);ctx.stroke()}
+ flowers.forEach(f=>{let x=f.x-cam.x,y=f.y-cam.y;if(x<-10||y<-10||x>W+10||y>H+10)return;ctx.fillStyle=f.c;ctx.beginPath();ctx.arc(x,y,3,0,7);ctx.fill()});
+ // landmarks
+ landmarks.forEach(l=>{let x=l.x-cam.x,y=l.y-cam.y;if(x<-160||y<-160||x>W+160||y>H+160)return;
+  ctx.font='42px serif';ctx.textAlign='center';ctx.fillText(l.icon,x,y);
+  ctx.font='bold 16px Georgia';ctx.fillStyle='rgba(0,0,0,.5)';let w=ctx.measureText(l.name).width+16;ctx.fillRect(x-w/2,y+8,w,24);ctx.fillStyle='#fff8e6';ctx.fillText(l.name,x,y+25);});
+ // beacon tower
+ let bx=2920-cam.x,by=420-cam.y;ctx.fillStyle='#6b6f7a';ctx.fillRect(bx-34,by-150,68,150);ctx.fillStyle='#454a55';ctx.beginPath();ctx.moveTo(bx-48,by-150);ctx.lineTo(bx,by-205);ctx.lineTo(bx+48,by-150);ctx.fill();
+ if(S.won||S.stage===7){let rg=ctx.createRadialGradient(bx,by-165,5,bx,by-165,260);rg.addColorStop(0,'rgba(255,225,130,.95)');rg.addColorStop(1,'rgba(255,225,130,0)');ctx.fillStyle=rg;ctx.beginPath();ctx.arc(bx,by-165,260,0,7);ctx.fill()}
+ ctx.font='34px serif';ctx.textAlign='center';ctx.fillText(S.won?'🔥':'🕯️',bx,by-150);
+ // houses
+ houses.forEach(h=>{let x=h.x-cam.x,y=h.y-cam.y;ctx.fillStyle='rgba(0,0,0,.25)';ctx.fillRect(x+8,y+h.h-4,h.w,14);
+  ctx.fillStyle=h.c;ctx.fillRect(x,y,h.w,h.h);ctx.fillStyle='#6b3f2a';ctx.beginPath();ctx.moveTo(x-14,y+8);ctx.lineTo(x+h.w/2,y-52);ctx.lineTo(x+h.w+14,y+8);ctx.fill();
+  ctx.fillStyle='#ffe9a8';ctx.fillRect(x+22,y+28,28,28);ctx.fillRect(x+h.w-50,y+28,28,28);ctx.fillStyle='#4a3220';ctx.fillRect(x+h.w/2-17,y+h.h-52,34,52);
+  ctx.font='bold 13px Georgia';ctx.fillStyle='#fff8e6';ctx.textAlign='center';ctx.fillText(h.name,x+h.w/2,y+h.h+18);});
+ rocks.forEach(r=>{let x=r.x-cam.x,y=r.y-cam.y;if(x<-40||y<-40||x>W+40||y>H+40)return;ctx.fillStyle='#8b8f8a';ctx.beginPath();ctx.ellipse(x,y,r.s,r.s*.65,0,0,7);ctx.fill();ctx.fillStyle='#a8ada6';ctx.beginPath();ctx.ellipse(x-r.s*.25,y-r.s*.2,r.s*.55,r.s*.35,0,0,7);ctx.fill()});
+ // pickups
+ shards.forEach(o=>{if(o.taken)return;let x=o.x-cam.x,y=o.y-cam.y+Math.sin(t*3+o.id)*6;if(x<-50||y<-50||x>W+50||y>H+50)return;
+  let rg=ctx.createRadialGradient(x,y,2,x,y,48);rg.addColorStop(0,'rgba(255,230,140,.9)');rg.addColorStop(1,'rgba(255,230,140,0)');ctx.fillStyle=rg;ctx.beginPath();ctx.arc(x,y,48,0,7);ctx.fill();
+  ctx.save();ctx.translate(x,y);ctx.rotate(t*1.4);ctx.fillStyle='#ffd94d';ctx.beginPath();ctx.moveTo(0,-20);ctx.lineTo(12,0);ctx.lineTo(0,20);ctx.lineTo(-12,0);ctx.fill();ctx.restore();});
+ herbs.forEach(o=>{if(o.taken)return;ctx.font='28px serif';ctx.textAlign='center';ctx.fillText('🌿',o.x-cam.x,o.y-cam.y)});
+ coins.forEach(o=>{if(o.taken)return;let x=o.x-cam.x,y=o.y-cam.y+Math.sin(t*4+o.id)*3;ctx.fillStyle='#ffcf3f';ctx.beginPath();ctx.arc(x,y,9,0,7);ctx.fill();ctx.strokeStyle='#a87400';ctx.stroke()});
+ // trees sorted-ish
+ trees.forEach(tr=>{let x=tr.x-cam.x,y=tr.y-cam.y;if(x<-70||y<-90||x>W+70||y>H+70)return;
+  ctx.fillStyle='#6b4a2f';ctx.fillRect(x-5*tr.s,y,10*tr.s,28*tr.s);
+  ctx.fillStyle=tr.c>.82?'#e8f0e8':tr.c>.65?'#3f7d3a':'#2f6538';
+  [[0,-48,34],[-24,-28,26],[24,-28,26]].forEach(a=>{ctx.beginPath();ctx.arc(x+a[0]*tr.s,y+a[1]*tr.s,a[2]*tr.s,0,7);ctx.fill()});});
+ // horse
+ if(!S.mounted){let x=880-cam.x,y=1450-cam.y;ctx.font='52px serif';ctx.textAlign='center';ctx.fillText('🐴',x,y);ctx.font='bold 13px Georgia';ctx.fillStyle='#fff';ctx.fillText('Horse · F to ride',x,y+24)}
+ // slimes
+ slimes.forEach(s=>{if(s.hp<=0)return;let x=s.x-cam.x,y=s.y-cam.y+Math.abs(Math.sin(t*5+s.t))*-8;
+  ctx.fillStyle=s.hit>0?'#ff8fab':'#69c24a';ctx.beginPath();ctx.ellipse(x,y,27,21,0,Math.PI,0);ctx.lineTo(x+27,y+12);ctx.lineTo(x-27,y+12);ctx.fill();
+  ctx.fillStyle='#17351d';ctx.beginPath();ctx.arc(x-9,y-6,4,0,7);ctx.arc(x+9,y-6,4,0,7);ctx.fill();
+  ctx.fillStyle='#0008';ctx.fillRect(x-24,y-38,48,7);ctx.fillStyle='#8ee06a';ctx.fillRect(x-24,y-38,48*s.hp/3,7);});
+ npcs.forEach(n=>person(n.x-cam.x,n.y-cam.y,n.c,1,n.name,(S.stage===0&&n.role==='elder')||(S.stage===2&&n.role==='elder')||(S.stage===3&&n.role==='fisher')||(S.stage===4&&n.role==='smith')?'❗':'💬'));
+ // player
+ let px=S.px-cam.x,py=S.py-cam.y;
+ if(S.mounted){ctx.font='58px serif';ctx.textAlign='center';ctx.fillText('🐴',px,py+16);person(px,py-34,'#315f8f',S.face,'You','🏮')}
+ else person(px,py,S.hurt>0?'#c94f4f':'#315f8f',S.face,'You','🏮');
+ if(S.swing>0){ctx.strokeStyle='rgba(255,225,130,.95)';ctx.lineWidth=8;ctx.beginPath();ctx.arc(px,py,72,-.7+S.face*.4,.9+S.face*.4,S.face<0);ctx.stroke()}
+ // quest marker / waypoint arrow
+ let tg=target();if(tg&&S.started){let x=tg.x-cam.x,y=tg.y-cam.y;
+  if(x>30&&x<W-30&&y>30&&y<H-30){ctx.fillStyle='#ffd94d';ctx.font='34px serif';ctx.textAlign='center';ctx.fillText('◆',x,y-58+Math.sin(t*4)*7)}
+  else{let a=Math.atan2(y-py,x-px),ax=px+Math.cos(a)*95,ay=py+Math.sin(a)*95;ctx.save();ctx.translate(ax,ay);ctx.rotate(a);ctx.fillStyle='#ffd94d';ctx.beginPath();ctx.moveTo(20,0);ctx.lineTo(-12,-11);ctx.lineTo(-12,11);ctx.fill();ctx.restore();
+   ctx.font='bold 14px Georgia';ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(Math.round(Math.hypot(tg.x-S.px,tg.y-S.py)/10)+'m',ax,ay+30)}}
+ if(S.waypoint){ctx.font='26px serif';ctx.textAlign='center';ctx.fillText('📍',S.waypoint.x-cam.x,S.waypoint.y-cam.y)}
+ // day/night + lantern glow
+ let dark=S.time<.22||S.time>.82?.52:S.time<.3||S.time>.74?.28:0;
+ if(dark){ctx.fillStyle=`rgba(8,16,48,${dark})`;ctx.fillRect(0,0,W,H);
+  let rg=ctx.createRadialGradient(px,py,20,px,py,250);rg.addColorStop(0,'rgba(255,205,90,.42)');rg.addColorStop(1,'rgba(255,205,90,0)');ctx.fillStyle=rg;ctx.beginPath();ctx.arc(px,py,250,0,7);ctx.fill();}
+ drawMini();}
+function drawMini(){let sx=440/WORLD.w,sy=330/WORLD.h;mctx.fillStyle='#5d8a4e';mctx.fillRect(0,0,440,330);
+ mctx.fillStyle='#dfe9e4';mctx.beginPath();mctx.ellipse(650*sx,350*sy,70,45,0,0,7);mctx.fill();
+ mctx.fillStyle='#e3c07a';mctx.beginPath();mctx.ellipse(2600*sx,1950*sy,95,62,0,0,7);mctx.fill();
+ mctx.fillStyle='#57a8c4';mctx.fillRect(1588*sx,0,124*sx,330);mctx.beginPath();mctx.ellipse(1750*sx,650*sy,43,30,0,0,7);mctx.fill();
+ mctx.strokeStyle='#c9a86a';mctx.lineWidth=5;mctx.beginPath();[[620,1320],[1650,1250],[2920,460]].forEach((p,i)=>i?mctx.lineTo(p[0]*sx,p[1]*sy):mctx.moveTo(p[0]*sx,p[1]*sy));mctx.stroke();
+ landmarks.forEach(l=>{mctx.font='15px serif';mctx.textAlign='center';mctx.fillText(l.icon,l.x*sx,l.y*sy)});
+ shards.forEach(o=>{if(!o.taken){mctx.fillStyle='#ffd94d';mctx.beginPath();mctx.arc(o.x*sx,o.y*sy,3.5,0,7);mctx.fill()}});
+ npcs.forEach(n=>{mctx.fillStyle='#fff';mctx.beginPath();mctx.arc(n.x*sx,n.y*sy,4,0,7);mctx.fill()});
+ let tg=target();if(tg){mctx.fillStyle='#ffd94d';mctx.font='20px serif';mctx.fillText('◆',tg.x*sx,tg.y*sy)}
+ if(S.waypoint){mctx.font='16px serif';mctx.fillText('📍',S.waypoint.x*sx,S.waypoint.y*sy)}
+ mctx.fillStyle='#ff4757';mctx.strokeStyle='#fff';mctx.lineWidth=2;mctx.beginPath();mctx.arc(S.px*sx,S.py*sy,7,0,7);mctx.fill();mctx.stroke();}
+function loop(now){let dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw();
+ if(S.started&&(now%500<20))updateHUD();requestAnimationFrame(loop)}
+updateHUD();requestAnimationFrame(loop);
+</script></body></html>
